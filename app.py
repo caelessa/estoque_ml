@@ -301,9 +301,16 @@ def index():
         baixo = cur.fetchone()["total"]
         cur.execute("SELECT COUNT(*) total FROM anuncios_ml WHERE ativo=TRUE")
         anuncios = cur.fetchone()["total"]
+        cur.execute("""
+            SELECT COUNT(*) total
+            FROM anuncios_ml a
+            WHERE a.ativo=TRUE
+              AND NOT EXISTS (SELECT 1 FROM composicao_anuncio ca WHERE ca.anuncio_id=a.id)
+        """)
+        anuncios_sem_composicao = cur.fetchone()["total"]
         cur.execute("SELECT COUNT(*) total FROM vendas_ml WHERE importado_em::date = CURRENT_DATE")
         vendas_hoje = cur.fetchone()["total"]
-    return render_template("index.html", produtos=produtos, busca=busca, filtro=filtro, k_prod=k_prod, baixo=baixo, anuncios=anuncios, vendas_hoje=vendas_hoje)
+    return render_template("index.html", produtos=produtos, busca=busca, filtro=filtro, k_prod=k_prod, baixo=baixo, anuncios=anuncios, anuncios_sem_composicao=anuncios_sem_composicao, vendas_hoje=vendas_hoje)
 
 
 @app.route("/produto/novo", methods=["GET", "POST"])
@@ -523,7 +530,7 @@ def detectar_planilha_produtos(file_storage):
             out["CODIGOS_ALTERNATIVOS"] = ""
             out["SKU_PRODUTO"] = df_ml[prod] if prod else df_ml[item]
             out["DESCRICAO_PRODUTO"] = df_ml[title]
-            out["QUANTIDADE_ESTOQUE"] = df_ml[qty] if qty else 0
+            out["QUANTIDADE_ESTOQUE"] = 0  # No relatório do ML, QUANTITY é quantidade do anúncio/Full, não estoque interno real.
             out["ESTOQUE_MINIMO"] = ""
             out["LOCALIZACAO"] = ""
             out["CUSTO_PRODUTO"] = ""
