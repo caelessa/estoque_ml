@@ -437,9 +437,27 @@ def anuncio_detalhe(anuncio_id):
 
 @app.route("/anuncio/<int:anuncio_id>/composicao", methods=["POST"])
 def add_composicao(anuncio_id):
-    produto_id = int(request.form.get("produto_id"))
+    produto_id_raw = (request.form.get("produto_id") or "").strip()
+    produto_busca = (request.form.get("produto_busca") or "").strip()
     qtd = dec(request.form.get("quantidade_por_venda"), 1)
+
+    if not produto_id_raw:
+        flash("Selecione um produto válido da lista antes de salvar a composição.", "warning")
+        return redirect(url_for("anuncio_detalhe", anuncio_id=anuncio_id))
+
+    try:
+        produto_id = int(produto_id_raw)
+    except ValueError:
+        flash("Produto inválido. Pesquise e selecione novamente.", "danger")
+        return redirect(url_for("anuncio_detalhe", anuncio_id=anuncio_id))
+
     with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT id, codigo, descricao FROM produtos WHERE id=%s AND ativo=TRUE", (produto_id,))
+        produto = cur.fetchone()
+        if not produto:
+            flash("Produto não encontrado ou inativo. Pesquise e selecione novamente.", "danger")
+            return redirect(url_for("anuncio_detalhe", anuncio_id=anuncio_id))
+
         cur.execute("""
             INSERT INTO composicao_anuncio (anuncio_id, produto_id, quantidade_por_venda)
             VALUES (%s,%s,%s)
