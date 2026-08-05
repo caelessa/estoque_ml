@@ -536,7 +536,7 @@ def detectar_planilha_produtos(file_storage):
             out["QTD_POR_VENDA"] = 1
             out["PRECO_ANUNCIO"] = df_ml[price] if price else ""
             out["TIPO_ANUNCIO"] = df_ml[listing] if listing else ""
-            out = out.dropna(subset=["CODIGO_PRODUTO", "DESCRICAO_PRODUTO"], how="any")
+            out = out.dropna(subset=["CODIGO_ANUNCIO_ML", "TITULO_ANUNCIO"], how="any")
             return out, "relatorio_mercado_livre"
 
     return df, "desconhecido"
@@ -569,9 +569,41 @@ def importar_produtos():
         if not col_codigo or not col_desc:
             flash("A planilha precisa ter CODIGO_PRODUTO e DESCRICAO_PRODUTO, ou ser o relatório do Mercado Livre na aba Anúncios.", "danger")
             return redirect(url_for("importar_produtos"))
-        criados = atualizados = anuncios_criados = comps = 0
+        criados = atualizados = anuncios_criados = anuncios_atualizados = comps = 0
         with get_conn() as conn, conn.cursor() as cur:
             for _, row in df.iterrows():
+                codigo_anuncio = txt(get_value(row, col_anuncio)).upper()
+
+                # Relatório original do Mercado Livre: importa SOMENTE anúncios.
+                # Não cria produto e não cria composição automática, para evitar
+                # cadastrar anúncio como se fosse produto real.
+                if tipo_planilha == "relatorio_mercado_livre":
+                    if not codigo_anuncio:
+                        continue
+                    cur.execute("SELECT id FROM anuncios_ml WHERE codigo_anuncio_ml=%s", (codigo_anuncio,))
+                    a = cur.fetchone()
+                    dados_anuncio = (
+                        txt(get_value(row, col_sku_an)),
+                        txt(get_value(row, col_titulo)) or txt(get_value(row, col_desc)),
+                        txt(get_value(row, col_entrega)),
+                        txt(get_value(row, col_status)),
+                    )
+                    if a:
+                        cur.execute("""
+                            UPDATE anuncios_ml SET sku_anuncio=%s, titulo=%s, forma_entrega=%s, status=%s,
+                            ativo=TRUE, atualizado_em=NOW() WHERE id=%s
+                        """, (*dados_anuncio, a["id"]))
+                        anuncios_atualizados += 1
+                    else:
+                        cur.execute("""
+                            INSERT INTO anuncios_ml (codigo_anuncio_ml, sku_anuncio, titulo, forma_entrega, status)
+                            VALUES (%s,%s,%s,%s,%s)
+                        """, (codigo_anuncio, *dados_anuncio))
+                        anuncios_criados += 1
+                    continue
+
+                # Modelo próprio do sistema: continua permitindo cadastrar produtos e composição,
+                # para uso manual quando você quiser montar uma planilha já revisada.
                 codigo = txt(get_value(row, col_codigo)).upper()
                 desc = txt(get_value(row, col_desc))
                 if not codigo or not desc:
@@ -599,7 +631,6 @@ def importar_produtos():
                     """, dados)
                     produto_id = cur.fetchone()["id"]
                     criados += 1
-                codigo_anuncio = txt(get_value(row, col_anuncio)).upper()
                 if codigo_anuncio:
                     cur.execute("SELECT id FROM anuncios_ml WHERE codigo_anuncio_ml=%s", (codigo_anuncio,))
                     a = cur.fetchone()
@@ -609,6 +640,7 @@ def importar_produtos():
                             UPDATE anuncios_ml SET sku_anuncio=%s, titulo=%s, forma_entrega=%s, status=%s,
                             ativo=TRUE, atualizado_em=NOW() WHERE id=%s
                         """, (txt(get_value(row, col_sku_an)), txt(get_value(row, col_titulo)), txt(get_value(row, col_entrega)), txt(get_value(row, col_status)), anuncio_id))
+                        anuncios_atualizados += 1
                     else:
                         cur.execute("""
                             INSERT INTO anuncios_ml (codigo_anuncio_ml, sku_anuncio, titulo, forma_entrega, status)
@@ -627,9 +659,9 @@ def importar_produtos():
                     """, (anuncio_id, produto_id, qtdv))
                     comps += 1
             conn.commit()
-        resultado = {"criados": criados, "atualizados": atualizados, "anuncios_criados": anuncios_criados, "composicoes": comps}
+        resultado = {"criados": criados, "atualizados": atualizados, "anuncios_criados": anuncios_criados, "anuncios_atualizados": anuncios_atualizados, "composicoes": comps, "tipo_planilha": tipo_planilha}
         if tipo_planilha == "relatorio_mercado_livre":
-            flash("Relatório de anúncios do Mercado Livre importado. Produtos/anúncios foram criados com QTD_POR_VENDA = 1; ajuste a composição dos kits depois.", "success")
+            flash("Relatório de anúncios importado. Foram cadastrados/atualizados somente anúncios. Agora faça a composição manualmente.", "success")
         else:
             flash("Importação concluída.", "success")
     return render_template("importar_produtos.html", resultado=resultado)
@@ -1160,6 +1192,52 @@ def cadastrar_produto_item_pendente(item_id):
         conn.commit()
     flash("Produto criado/vinculado e entrada no estoque registrada.", "success")
     return redirect(url_for("pendentes_vinculo"))
+
+@app.route("/limpar-base", methods=["GET", "POST"])
+def limpar_base():
+    resumo = None
+    if request.method == "POST":
+        confirmacao = request.form.get("confirmacao", "").strip().upper()
+        escopo = request.form.get("escopo", "operacional")
+        if confirmacao != "LIMPAR":
+            flash("Para limpar a base, digite LIMPAR exatamente no campo de confirmação.", "danger")
+            return redirect(url_for("limpar_base"))
+        with get_conn() as conn, conn.cursor() as cur:
+            if escopo == "anuncios":
+                cur.execute("SELECT COUNT(*) AS total FROM anuncios_ml")
+                qtd_anuncios = cur.fetchone()["total"]
+                cur.execute("DELETE FROM composicao_anuncio")
+                cur.execute("DELETE FROM anuncios_ml")
+                conn.commit()
+                resumo = {"modo": "Somente anúncios e composições", "anuncios": qtd_anuncios}
+                flash("Anúncios e composições foram apagados. Produtos, vendas e notas foram mantidos.", "warning")
+            else:
+                cur.execute("SELECT COUNT(*) AS total FROM produtos")
+                qtd_produtos = cur.fetchone()["total"]
+                cur.execute("SELECT COUNT(*) AS total FROM anuncios_ml")
+                qtd_anuncios = cur.fetchone()["total"]
+                cur.execute("SELECT COUNT(*) AS total FROM vendas_ml")
+                qtd_vendas = cur.fetchone()["total"]
+                cur.execute("SELECT COUNT(*) AS total FROM notas_fiscais_entrada")
+                qtd_notas = cur.fetchone()["total"]
+                cur.execute("""
+                    TRUNCATE TABLE
+                        itens_nota_fiscal_entrada,
+                        notas_fiscais_entrada,
+                        vinculos_produto_fornecedor,
+                        fornecedores,
+                        movimentacoes_estoque,
+                        vendas_ml,
+                        composicao_anuncio,
+                        anuncios_ml,
+                        produtos
+                    RESTART IDENTITY CASCADE
+                """)
+                conn.commit()
+                resumo = {"modo": "Base operacional completa", "produtos": qtd_produtos, "anuncios": qtd_anuncios, "vendas": qtd_vendas, "notas": qtd_notas}
+                flash("Base operacional limpa. Agora importe os anúncios e monte as composições.", "warning")
+    return render_template("limpar_base.html", resumo=resumo)
+
 
 @app.route("/backup")
 def backup():
