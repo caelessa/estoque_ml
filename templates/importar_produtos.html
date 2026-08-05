@@ -1,8 +1,14 @@
 {% extends 'base.html' %}
 {% block content %}
-<h3>Importar produtos, anúncios e composição</h3>
+<h3>Importar anúncios/produtos</h3>
 <div class="card p-3 mb-3">
-  <p>Use esta importação para cadastrar produtos reais, anúncios do Mercado Livre e a composição dos kits.</p>
+  <h5>Relatório de anúncios do Mercado Livre</h5>
+  <p class="mb-2">Ao importar a planilha original do Mercado Livre, o sistema agora cadastra <strong>somente os anúncios</strong>. Ele não cria produtos automaticamente e não cria composição automática.</p>
+  <p class="small-muted mb-0">Depois da importação, entre em <strong>Anúncios/Composição</strong> e vincule cada anúncio aos produtos internos corretos.</p>
+</div>
+<div class="card p-3 mb-3">
+  <h5>Modelo próprio do sistema</h5>
+  <p>Use o modelo abaixo apenas quando quiser importar produtos reais e composição já revisada manualmente.</p>
   <a class="btn btn-outline-success" href="{{ url_for('modelo_produtos') }}">Baixar modelo Excel</a>
 </div>
 <div class="card p-3">
@@ -15,11 +21,16 @@
 <div class="card p-3 mt-3">
   <h5>Resultado</h5>
   <ul>
+    <li>Tipo de planilha: {{ resultado.tipo_planilha }}</li>
+    <li>Anúncios criados: {{ resultado.anuncios_criados }}</li>
+    <li>Anúncios atualizados: {{ resultado.anuncios_atualizados }}</li>
     <li>Produtos criados: {{ resultado.criados }}</li>
     <li>Produtos atualizados: {{ resultado.atualizados }}</li>
-    <li>Anúncios criados: {{ resultado.anuncios_criados }}</li>
     <li>Composições atualizadas: {{ resultado.composicoes }}</li>
   </ul>
+  {% if resultado.tipo_planilha == 'relatorio_mercado_livre' %}
+  <div class="alert alert-info mb-0">Neste modo, produtos e composições ficam zerados de propósito. O próximo passo é montar a composição dos anúncios.</div>
+  {% endif %}
 </div>
 {% endif %}
 {% endblock %}

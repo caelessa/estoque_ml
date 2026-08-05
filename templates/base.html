@@ -18,7 +18,7 @@
       <ul class="navbar-nav me-auto">
         <li class="nav-item"><a class="nav-link" href="{{ url_for('index') }}">Produtos</a></li>
         <li class="nav-item"><a class="nav-link" href="{{ url_for('anuncios') }}">Anúncios/Composição</a></li>
-        <li class="nav-item"><a class="nav-link" href="{{ url_for('importar_produtos') }}">Importar produtos</a></li>
+        <li class="nav-item"><a class="nav-link" href="{{ url_for('importar_produtos') }}">Importar anúncios/produtos</a></li>
         <li class="nav-item"><a class="nav-link" href="{{ url_for('importar_vendas') }}">Importar vendas</a></li>
         <li class="nav-item"><a class="nav-link" href="{{ url_for('importar_xml_nfe') }}">Entrada NF-e XML</a></li>
         <li class="nav-item"><a class="nav-link" href="{{ url_for('notas_fiscais') }}">Notas</a></li>
@@ -28,6 +28,7 @@
         <li class="nav-item"><a class="nav-link" href="{{ url_for('vendas') }}">Vendas</a></li>
         <li class="nav-item"><a class="nav-link" href="{{ url_for('movimentacoes') }}">Movimentações</a></li>
         <li class="nav-item"><a class="nav-link" href="{{ url_for('backup') }}">Backup</a></li>
+        <li class="nav-item"><a class="nav-link text-warning" href="{{ url_for('limpar_base') }}">Limpar base</a></li>
       </ul>
     </div>
   </div>

@@ -1,0 +1,28 @@
+{% extends 'base.html' %}
+{% block content %}
+<h3>Limpar base</h3>
+<div class="alert alert-danger">
+  <strong>Atenção:</strong> esta ação apaga dados do banco. Antes de limpar, baixe um backup em <strong>Backup</strong>.
+</div>
+<div class="card p-3 mb-3">
+  <form method="post">
+    <label class="form-label">O que deseja limpar?</label>
+    <select name="escopo" class="form-select mb-3">
+      <option value="operacional">Base operacional completa: produtos, anúncios, composições, vendas, movimentações, XML, fornecedores e vínculos</option>
+      <option value="anuncios">Somente anúncios e composições</option>
+    </select>
+    <label class="form-label">Digite <strong>LIMPAR</strong> para confirmar</label>
+    <input name="confirmacao" class="form-control mb-3" placeholder="LIMPAR" autocomplete="off">
+    <button class="btn btn-danger">Limpar base</button>
+    <a class="btn btn-outline-secondary" href="{{ url_for('index') }}">Cancelar</a>
+  </form>
+</div>
+{% if resumo %}
+<div class="card p-3">
+  <h5>Resumo da limpeza</h5>
+  <ul>
+    {% for k, v in resumo.items() %}<li>{{ k }}: {{ v }}</li>{% endfor %}
+  </ul>
+</div>
+{% endif %}
+{% endblock %}
