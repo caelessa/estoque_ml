@@ -263,13 +263,21 @@ def init_db():
             conn.commit()
 
 
-@app.before_request
-def before_request():
+# Inicializa o banco uma vez quando o aplicativo sobe.
+# Antes estava rodando init_db() em toda requisição, inclusive nos HEAD / do Render,
+# causando muita lentidão e travamentos aparentes.
+try:
     init_db()
+except Exception as e:
+    print(f"Erro ao inicializar banco: {e}", flush=True)
 
 
 @app.route("/")
 def index():
+    # O Render faz HEAD / repetidamente para detectar se o serviço está vivo.
+    # Responder sem consultar o banco deixa a detecção da porta muito mais rápida.
+    if request.method == "HEAD":
+        return "", 200
     busca = request.args.get("busca", "").strip()
     filtro = request.args.get("filtro", "todos")
     where = ["p.ativo = TRUE"]
