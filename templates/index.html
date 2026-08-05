@@ -1,15 +1,16 @@
 {% extends 'base.html' %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
-  <h3 class="mb-0">Produtos do estoque Mercado Livre</h3>
+  <h3 class="mb-0">Estoque interno Mercado Livre</h3>
   <a class="btn btn-primary" href="{{ url_for('produto_novo') }}">Novo produto</a>
 </div>
 <div class="row g-3 mb-3">
   <div class="col-md-3"><div class="card p-3"><div class="small-muted">Produtos ativos</div><div class="h4">{{ k_prod.total }}</div></div></div>
-  <div class="col-md-3"><div class="card p-3"><div class="small-muted">Quantidade total</div><div class="h4">{{ k_prod.qtd }}</div></div></div>
+  <div class="col-md-3"><div class="card p-3"><div class="small-muted">Estoque interno total</div><div class="h4">{{ k_prod.qtd }}</div><div class="small-muted">Não usa a quantidade dos anúncios ML</div></div></div>
   <div class="col-md-3"><div class="card p-3"><div class="small-muted">Abaixo do mínimo</div><div class="h4 text-danger">{{ baixo }}</div></div></div>
-  <div class="col-md-3"><div class="card p-3"><div class="small-muted">Anúncios cadastrados</div><div class="h4">{{ anuncios }}</div></div></div>
+  <div class="col-md-3"><div class="card p-3"><div class="small-muted">Anúncios cadastrados</div><div class="h4">{{ anuncios }}</div><div class="small-muted">Sem composição: {{ anuncios_sem_composicao }}</div></div></div>
 </div>
+<div class="alert alert-info py-2">A quantidade exibida aqui é somente dos <strong>produtos internos</strong>. O campo QUANTITY do relatório de anúncios do Mercado Livre não é tratado como estoque real.</div>
 <div class="card p-3 mb-3">
   <form class="row g-2">
     <div class="col-md-7"><input name="busca" value="{{ busca }}" class="form-control" placeholder="Buscar por código, SKU, descrição ou código alternativo"></div>
