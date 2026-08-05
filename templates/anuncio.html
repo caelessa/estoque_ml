@@ -18,10 +18,45 @@
 </div>
 <div class="card p-3">
   <h5>Adicionar/alterar item</h5>
-  <form method="post" action="{{ url_for('add_composicao', anuncio_id=anuncio.id) }}" class="row g-2">
-    <div class="col-md-8"><select name="produto_id" class="form-select" required>{% for p in produtos %}<option value="{{ p.id }}">{{ p.codigo }} — {{ p.descricao }}</option>{% endfor %}</select></div>
-    <div class="col-md-2"><input name="quantidade_por_venda" type="number" step="0.001" class="form-control" value="1"></div>
+  <p class="small-muted mb-2">Digite parte do código ou da descrição do produto e selecione uma das sugestões.</p>
+  <form method="post" action="{{ url_for('add_composicao', anuncio_id=anuncio.id) }}" class="row g-2" id="form-composicao">
+    <div class="col-md-8">
+      <input type="text" name="produto_busca" id="produto_busca" class="form-control" list="lista_produtos" placeholder="Digite código ou descrição do produto..." autocomplete="off" required>
+      <input type="hidden" name="produto_id" id="produto_id">
+      <datalist id="lista_produtos">
+        {% for p in produtos %}
+          <option value="{{ p.codigo }} — {{ p.descricao }}" data-id="{{ p.id }}"></option>
+        {% endfor %}
+      </datalist>
+      <div class="form-text">Exemplo: digite o código interno, SKU, marca ou parte da descrição.</div>
+    </div>
+    <div class="col-md-2"><input name="quantidade_por_venda" type="number" step="0.001" class="form-control" value="1" min="0.001"></div>
     <div class="col-md-2 d-grid"><button class="btn btn-primary">Salvar</button></div>
   </form>
 </div>
+<script>
+(function(){
+  const input = document.getElementById('produto_busca');
+  const hidden = document.getElementById('produto_id');
+  const form = document.getElementById('form-composicao');
+  const options = Array.from(document.querySelectorAll('#lista_produtos option'));
+
+  function atualizarProdutoId(){
+    const valor = input.value.trim();
+    const opt = options.find(o => o.value === valor);
+    hidden.value = opt ? opt.dataset.id : '';
+  }
+
+  input.addEventListener('input', atualizarProdutoId);
+  input.addEventListener('change', atualizarProdutoId);
+  form.addEventListener('submit', function(e){
+    atualizarProdutoId();
+    if(!hidden.value){
+      e.preventDefault();
+      alert('Selecione um produto da lista de sugestões antes de salvar.');
+      input.focus();
+    }
+  });
+})();
+</script>
 {% endblock %}
