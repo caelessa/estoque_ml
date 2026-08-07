@@ -6,7 +6,7 @@
 </div>
 <div class="row g-3 mb-3">
   <div class="col-md-3"><div class="card p-3"><div class="small-muted">Produtos ativos</div><div class="h4">{{ k_prod.total }}</div></div></div>
-  <div class="col-md-3"><div class="card p-3"><div class="small-muted">Estoque interno total</div><div class="h4">{{ k_prod.qtd }}</div><div class="small-muted">Não usa a quantidade dos anúncios ML</div></div></div>
+  <div class="col-md-3"><div class="card p-3"><div class="small-muted">Estoque interno total</div><div class="h4">{{ fmt_qtd(k_prod.qtd) }}</div><div class="small-muted">Não usa a quantidade dos anúncios ML</div></div></div>
   <div class="col-md-3"><div class="card p-3"><div class="small-muted">Abaixo do mínimo</div><div class="h4 text-danger">{{ baixo }}</div></div></div>
   <div class="col-md-3"><div class="card p-3"><div class="small-muted">Anúncios cadastrados</div><div class="h4">{{ anuncios }}</div><div class="small-muted">Sem composição: {{ anuncios_sem_composicao }}</div></div></div>
 </div>
@@ -28,10 +28,10 @@
           <td class="nowrap"><strong>{{ p.codigo }}</strong><br><span class="small-muted">{{ p.codigos_alternativos }}</span></td>
           <td>{{ p.sku }}</td>
           <td>{{ p.descricao }}</td>
-          <td class="fw-bold {% if p.estoque_minimo > 0 and p.quantidade <= p.estoque_minimo %}text-danger{% endif %}">{{ p.quantidade }}</td>
-          <td>{{ p.estoque_minimo }}</td>
+          <td class="fw-bold {% if p.estoque_minimo > 0 and p.quantidade <= p.estoque_minimo %}text-danger{% endif %}">{{ fmt_qtd(p.quantidade) }}</td>
+          <td>{{ fmt_qtd(p.estoque_minimo) }}</td>
           <td>{{ p.localizacao }}</td>
-          <td>R$ {{ '%.2f'|format(p.custo_produto or 0) }}</td>
+          <td>R$ {{ fmt_moeda(p.custo_produto or 0) }}</td>
           <td>{{ p.qtd_anuncios }}</td>
           <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="{{ url_for('produto_editar', produto_id=p.id) }}">Editar</a></td>
         </tr>

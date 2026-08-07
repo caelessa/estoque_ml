@@ -11,7 +11,7 @@
     <thead><tr><th>Produto</th><th>Estoque atual</th><th>Qtd. baixa por venda</th><th></th></tr></thead>
     <tbody>
     {% for c in comps %}
-      <tr><td><strong>{{ c.codigo }}</strong> — {{ c.descricao }}</td><td>{{ c.quantidade }}</td><td>{{ c.quantidade_por_venda }}</td><td class="text-end"><form method="post" action="{{ url_for('excluir_composicao', comp_id=c.id) }}" onsubmit="return confirm('Remover item da composição?')"><button class="btn btn-sm btn-outline-danger">Remover</button></form></td></tr>
+      <tr><td><strong>{{ c.codigo }}</strong> — {{ c.descricao }}</td><td>{{ fmt_qtd(c.quantidade) }}</td><td>{{ fmt_qtd(c.quantidade_por_venda) }}</td><td class="text-end"><form method="post" action="{{ url_for('excluir_composicao', comp_id=c.id) }}" onsubmit="return confirm('Remover item da composição?')"><button class="btn btn-sm btn-outline-danger">Remover</button></form></td></tr>
     {% endfor %}
     </tbody>
   </table>

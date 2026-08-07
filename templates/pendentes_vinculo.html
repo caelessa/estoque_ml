@@ -17,7 +17,7 @@
       <div class="small-muted">Fornecedor: {{ i.razao_social }} - {{ i.cnpj }}</div>
       <div class="small-muted">NF: {{ i.numero_nf }} | Cód. fornecedor: <strong>{{ i.codigo_produto_fornecedor }}</strong></div>
       <div class="small-muted">EAN: {{ i.ean }} | NCM: {{ i.ncm }} | CFOP: {{ i.cfop }}</div>
-      <div class="mt-2"><span class="badge text-bg-warning">Pendente</span> Qtd: <strong>{{ i.quantidade }}</strong> | Vl. unit.: R$ {{ '%.2f'|format(i.valor_unitario|float) }}</div>
+      <div class="mt-2"><span class="badge text-bg-warning">Pendente</span> Qtd: <strong>{{ fmt_qtd(i.quantidade) }}</strong> | Vl. unit.: R$ {{ fmt_moeda(i.valor_unitario) }}</div>
     </div>
     <div class="col-md-4">
       <form method="post" action="{{ url_for('vincular_item_pendente', item_id=i.id) }}">
@@ -25,7 +25,7 @@
         <select class="form-select form-select-sm mb-2" name="produto_id" required>
           <option value="">Selecione...</option>
           {% for p in produtos %}
-            <option value="{{ p.id }}">{{ p.codigo }} - {{ p.descricao }} (estoque {{ p.quantidade }})</option>
+            <option value="{{ p.id }}">{{ p.codigo }} - {{ p.descricao }} (estoque {{ fmt_qtd(p.quantidade) }})</option>
           {% endfor %}
         </select>
         <button class="btn btn-sm btn-primary">Salvar vínculo e dar entrada</button>
