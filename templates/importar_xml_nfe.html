@@ -1,35 +1,118 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="row justify-content-center">
-  <div class="col-lg-8">
+  <div class="col-xl-10 col-lg-11">
     <div class="card p-4">
       <h4 class="mb-3">Entrada de mercadoria por XML de NF-e</h4>
-      <p class="text-muted">Importe o XML da nota fiscal de compra. O sistema cadastra o fornecedor se ele ainda não existir, grava a nota, cadastra os itens e soma a quantidade no estoque.</p>
+      <p class="text-muted">Importe o XML da nota fiscal de compra. Itens já vinculados dão entrada automaticamente. Se algum item ainda não tiver vínculo, você resolve aqui mesmo antes de encerrar a nota.</p>
       <form method="post" enctype="multipart/form-data">
         <div class="mb-3">
           <label class="form-label">Arquivo XML da NF-e</label>
           <input class="form-control" type="file" name="arquivo" accept=".xml" required>
         </div>
-        <button class="btn btn-primary">Importar XML e dar entrada</button>
+        <button class="btn btn-primary">Importar XML</button>
       </form>
       <hr>
-      <div class="alert alert-warning mb-0">
-        <strong>Atenção:</strong> se o produto não existir, ele será cadastrado automaticamente como pendente de revisão. A mesma chave NF-e não pode ser importada duas vezes.
+      <div class="alert alert-info mb-0">
+        <strong>Como funciona:</strong> vínculos já conhecidos são processados automaticamente. Para códigos novos, pesquise um produto existente ou cadastre um novo logo abaixo. A mesma chave NF-e não pode ser importada duas vezes.
       </div>
     </div>
+
     {% if resultado %}
     <div class="card p-4 mt-3">
-      <h5>Resultado da importação</h5>
-      <table class="table table-sm">
-        <tr><th>Fornecedor</th><td>{{ resultado.fornecedor }}</td></tr>
-        <tr><th>Número NF</th><td>{{ resultado.numero_nf }}</td></tr>
-        <tr><th>Itens importados</th><td>{{ resultado.itens }}</td></tr>
-        <tr><th>Produtos novos cadastrados</th><td>{{ resultado.produtos_criados }}</td></tr>
-        <tr><th>Movimentações de entrada</th><td>{{ resultado.movimentos }}</td></tr>
-      </table>
-      <a class="btn btn-outline-primary" href="{{ url_for('nota_fiscal_detalhe', nota_id=resultado.nota_id) }}">Ver nota importada</a>
+      <div class="d-flex justify-content-between align-items-start gap-3 flex-wrap">
+        <div>
+          <h5 class="mb-1">NF-e {{ resultado.numero_nf }}</h5>
+          <div class="text-muted">{{ resultado.fornecedor }}</div>
+        </div>
+        <a class="btn btn-outline-primary btn-sm" href="{{ url_for('nota_fiscal_detalhe', nota_id=resultado.nota_id) }}">Ver nota completa</a>
+      </div>
+      <div class="row g-3 mt-1">
+        <div class="col-md-3"><div class="border rounded p-3"><div class="small-muted">Itens da nota</div><div class="h5 mb-0">{{ resultado.itens }}</div></div></div>
+        <div class="col-md-3"><div class="border rounded p-3"><div class="small-muted">Entradas realizadas</div><div class="h5 mb-0 text-success">{{ resultado.movimentos }}</div></div></div>
+        <div class="col-md-3"><div class="border rounded p-3"><div class="small-muted">Pendentes</div><div class="h5 mb-0 {% if resultado.pendentes %}text-warning{% else %}text-success{% endif %}">{{ resultado.pendentes }}</div></div></div>
+        <div class="col-md-3"><div class="border rounded p-3"><div class="small-muted">Status</div><div class="fw-bold">{% if resultado.pendentes %}Revisar vínculos{% else %}Concluída{% endif %}</div></div></div>
+      </div>
+    </div>
+    {% endif %}
+
+    {% if nota_em_revisao and pendentes_nota %}
+    <div class="card p-4 mt-3">
+      <h5 class="mb-1">Resolver vínculos desta NF-e</h5>
+      <p class="text-muted mb-3">Pesquise pelo código ou descrição do produto interno. Se ele ainda não existir, cadastre-o no mesmo item.</p>
+
+      {% for i in pendentes_nota %}
+      <div class="border rounded p-3 mb-3">
+        <div class="row g-3">
+          <div class="col-lg-4">
+            <h6 class="mb-1">{{ i.descricao }}</h6>
+            <div class="small-muted">Cód. fornecedor: <strong>{{ i.codigo_produto_fornecedor }}</strong></div>
+            <div class="small-muted">EAN: {{ i.ean or '-' }} | NCM: {{ i.ncm or '-' }} | CFOP: {{ i.cfop or '-' }}</div>
+            <div class="mt-2"><span class="badge text-bg-warning">Sem vínculo</span> Qtd: <strong>{{ i.quantidade }}</strong> | R$ {{ '%.2f'|format(i.valor_unitario|float) }}</div>
+          </div>
+
+          <div class="col-lg-5">
+            <form method="post" action="{{ url_for('vincular_item_pendente', item_id=i.id) }}" class="vinculo-existente-form">
+              <input type="hidden" name="origem" value="importacao_xml">
+              <input type="hidden" name="nota_id" value="{{ nota_em_revisao.id }}">
+              <label class="form-label small fw-semibold">Vincular a produto existente</label>
+              <input type="text" class="form-control form-control-sm mb-2 filtro-produto" placeholder="Digite código ou descrição para pesquisar">
+              <select class="form-select form-select-sm mb-2 lista-produtos" name="produto_id" required>
+                <option value="">Selecione um produto...</option>
+                {% for p in produtos %}
+                  <option value="{{ p.id }}" data-texto="{{ (p.codigo ~ ' ' ~ p.descricao)|lower }}">{{ p.codigo }} - {{ p.descricao }} (estoque {{ p.quantidade }})</option>
+                {% endfor %}
+              </select>
+              <button class="btn btn-sm btn-primary">Vincular e dar entrada</button>
+            </form>
+          </div>
+
+          <div class="col-lg-3">
+            <form method="post" action="{{ url_for('cadastrar_produto_item_pendente', item_id=i.id) }}">
+              <input type="hidden" name="origem" value="importacao_xml">
+              <input type="hidden" name="nota_id" value="{{ nota_em_revisao.id }}">
+              <label class="form-label small fw-semibold">Cadastrar novo produto</label>
+              <input class="form-control form-control-sm mb-2" name="codigo_interno" placeholder="Código interno" value="{{ i.codigo_produto_fornecedor }}" required>
+              <input class="form-control form-control-sm mb-2" name="descricao_interna" placeholder="Descrição interna" value="{{ i.descricao }}" required>
+              <button class="btn btn-sm btn-success">Cadastrar, vincular e dar entrada</button>
+            </form>
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% elif nota_em_revisao and resultado and not pendentes_nota %}
+    <div class="alert alert-success mt-3">
+      <strong>NF-e concluída.</strong> Todos os itens estão vinculados e as entradas de estoque foram registradas.
     </div>
     {% endif %}
   </div>
 </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  document.querySelectorAll('.filtro-produto').forEach(function (input) {
+    const form = input.closest('.vinculo-existente-form');
+    const select = form.querySelector('.lista-produtos');
+    const options = Array.from(select.options).slice(1).map(function (opt) {
+      return { value: opt.value, text: opt.text, search: (opt.dataset.texto || opt.text).toLowerCase() };
+    });
+
+    input.addEventListener('input', function () {
+      const termo = input.value.trim().toLowerCase();
+      const selecionado = select.value;
+      select.innerHTML = '<option value="">Selecione um produto...</option>';
+      options.filter(function (opt) {
+        return !termo || opt.search.includes(termo);
+      }).slice(0, 150).forEach(function (opt) {
+        const el = document.createElement('option');
+        el.value = opt.value;
+        el.textContent = opt.text;
+        if (opt.value === selecionado) el.selected = true;
+        select.appendChild(el);
+      });
+    });
+  });
+});
+</script>
 {% endblock %}

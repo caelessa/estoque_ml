@@ -10,7 +10,7 @@
     <div class="text-end">
       <div><strong>Emissão:</strong> {{ nota.data_emissao.strftime('%d/%m/%Y') if nota.data_emissao else '' }}</div>
       <div><strong>Valor:</strong> R$ {{ '%.2f'|format(nota.valor_total|float) }}</div>
-      <a class="btn btn-sm btn-warning mt-2" href="{{ url_for('pendentes_vinculo') }}">Ver pendências XML</a>
+      <a class="btn btn-sm btn-warning mt-2" href="{{ url_for('importar_xml_nfe', nota_id=nota.id) }}">Resolver pendências desta NF-e</a>
     </div>
   </div>
 </div>
