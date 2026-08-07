@@ -70,7 +70,20 @@ def fmt_qtd(v):
         return "0" if v is None else str(v)
 
 
-app.jinja_env.globals["fmt_qtd"] = fmt_qtd
+def fmt_moeda(v):
+    """Formata valor monetário no padrão brasileiro, sem o prefixo R$."""
+    try:
+        d = dec(v)
+        s = f"{d:,.2f}"
+        return s.replace(",", "X").replace(".", ",").replace("X", ".")
+    except Exception:
+        return "0,00"
+
+
+# Disponibiliza os formatadores tanto como funções globais
+# ({{ fmt_qtd(x) }}) quanto como filtros ({{ x|fmt_qtd }}).
+app.jinja_env.globals.update(fmt_qtd=fmt_qtd, fmt_moeda=fmt_moeda)
+app.jinja_env.filters.update(fmt_qtd=fmt_qtd, fmt_moeda=fmt_moeda)
 
 
 def norm_col(c):
