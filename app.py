@@ -59,32 +59,6 @@ def txt(v):
     return str(v).strip()
 
 
-
-def fmt_qtd(v):
-    """Formata quantidades no padrão brasileiro sem mostrar .000 quando for inteiro."""
-    try:
-        d = dec(v)
-    except Exception:
-        return "0"
-    if d == d.to_integral():
-        return str(int(d))
-    s = f"{d:.3f}".rstrip("0").rstrip(".")
-    return s.replace(".", ",")
-
-
-def fmt_moeda(v):
-    try:
-        d = dec(v)
-    except Exception:
-        d = Decimal(0)
-    return f"{d:.2f}".replace(".", ",")
-
-
-@app.context_processor
-def inject_formatters():
-    return {"fmt_qtd": fmt_qtd, "fmt_moeda": fmt_moeda}
-
-
 def norm_col(c):
     s = str(c).strip().lower()
     # Remove acentos e símbolos de forma segura.
@@ -1094,9 +1068,34 @@ def nota_fiscal_detalhe(nota_id):
     return render_template("nota_fiscal_detalhe.html", nota=nota, itens=itens)
 
 
+def carregar_pendentes_nota(cur, nota_id):
+    cur.execute("""
+        SELECT i.*, n.numero_nf, n.serie_nf, n.chave_nfe, f.razao_social, f.cnpj
+        FROM itens_nota_fiscal_entrada i
+        JOIN notas_fiscais_entrada n ON n.id=i.nota_id
+        LEFT JOIN fornecedores f ON f.id=COALESCE(i.fornecedor_id, n.fornecedor_id)
+        WHERE i.nota_id=%s AND i.pendente_vinculo=TRUE AND i.processado_estoque=FALSE
+        ORDER BY i.id
+    """, (nota_id,))
+    return cur.fetchall()
+
+
+def destino_apos_vinculo(item=None):
+    origem = request.form.get("origem", "").strip()
+    nota_id = request.form.get("nota_id", "").strip()
+    if origem == "importacao_xml" and nota_id.isdigit():
+        return redirect(url_for("importar_xml_nfe", nota_id=int(nota_id)))
+    if item and item.get("nota_id"):
+        return redirect(url_for("importar_xml_nfe", nota_id=item["nota_id"]))
+    return redirect(url_for("pendentes_vinculo"))
+
+
 @app.route("/importar-xml-nfe", methods=["GET", "POST"])
 def importar_xml_nfe():
     resultado = None
+    nota_em_revisao = None
+    pendentes_nota = []
+    produtos = []
     if request.method == "POST":
         f = request.files.get("arquivo")
         if not f:
@@ -1170,10 +1169,41 @@ def importar_xml_nfe():
             conn.commit()
         resultado = {"nota_id": nota_id, "itens": len(itens), "vinculados": vinculados, "pendentes": pendentes, "movimentos": movimentos, "fornecedor": fornecedor.get("razao_social"), "numero_nf": nota.get("numero_nf")}
         if pendentes:
-            flash(f"XML importado. {movimentos} item(ns) deram entrada no estoque e {pendentes} item(ns) ficaram pendentes de vínculo.", "warning")
+            flash(f"XML importado. {movimentos} item(ns) deram entrada automaticamente e {pendentes} item(ns) precisam ser vinculados abaixo antes de concluir a nota.", "warning")
         else:
             flash("XML de NF-e importado com sucesso. Todos os itens foram reconhecidos por vínculo e deram entrada no estoque.", "success")
-    return render_template("importar_xml_nfe.html", resultado=resultado)
+
+    nota_id_revisao = request.args.get("nota_id", type=int)
+    if resultado and resultado.get("nota_id"):
+        nota_id_revisao = resultado["nota_id"]
+
+    if nota_id_revisao:
+        with get_conn() as conn, conn.cursor() as cur:
+            cur.execute("""
+                SELECT n.*, f.razao_social, f.cnpj
+                FROM notas_fiscais_entrada n
+                LEFT JOIN fornecedores f ON f.id=n.fornecedor_id
+                WHERE n.id=%s
+            """, (nota_id_revisao,))
+            nota_em_revisao = cur.fetchone()
+            if nota_em_revisao:
+                pendentes_nota = carregar_pendentes_nota(cur, nota_id_revisao)
+                cur.execute("SELECT id, codigo, descricao, quantidade FROM produtos WHERE ativo=TRUE ORDER BY descricao LIMIT 3000")
+                produtos = cur.fetchall()
+                if resultado is None:
+                    cur.execute("SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE processado_estoque=TRUE) AS processados FROM itens_nota_fiscal_entrada WHERE nota_id=%s", (nota_id_revisao,))
+                    cont = cur.fetchone()
+                    resultado = {
+                        "nota_id": nota_id_revisao,
+                        "itens": cont["total"],
+                        "vinculados": cont["processados"],
+                        "pendentes": len(pendentes_nota),
+                        "movimentos": cont["processados"],
+                        "fornecedor": nota_em_revisao["razao_social"],
+                        "numero_nf": nota_em_revisao["numero_nf"],
+                    }
+
+    return render_template("importar_xml_nfe.html", resultado=resultado, nota_em_revisao=nota_em_revisao, pendentes_nota=pendentes_nota, produtos=produtos)
 
 
 
@@ -1232,16 +1262,16 @@ def vincular_item_pendente(item_id):
         item = cur.fetchone()
         if not item:
             flash("Item pendente não encontrado.", "danger")
-            return redirect(url_for("pendentes_vinculo"))
+            return destino_apos_vinculo()
         if item["processado_estoque"]:
             flash("Esse item já foi processado anteriormente.", "warning")
-            return redirect(url_for("pendentes_vinculo"))
+            return destino_apos_vinculo(item)
         vinculo_id = criar_ou_atualizar_vinculo_fornecedor(cur, item["forn_id"], produto_id, item)
         cur.execute("UPDATE itens_nota_fiscal_entrada SET vinculo_id=%s WHERE id=%s", (vinculo_id, item_id))
         registrar_entrada_estoque_nf(cur, item_id, produto_id, item["quantidade"], item["numero_nf"] or item["chave_nfe"], "Entrada NF-e após vínculo manual com produto existente")
         conn.commit()
     flash("Vínculo salvo e entrada no estoque registrada.", "success")
-    return redirect(url_for("pendentes_vinculo"))
+    return destino_apos_vinculo(item)
 
 
 @app.route("/pendente-vinculo/<int:item_id>/cadastrar-produto", methods=["POST"])
@@ -1250,7 +1280,7 @@ def cadastrar_produto_item_pendente(item_id):
     descricao_interna = request.form.get("descricao_interna", "").strip()
     if not codigo_interno or not descricao_interna:
         flash("Informe código interno e descrição para cadastrar o produto.", "danger")
-        return redirect(url_for("pendentes_vinculo"))
+        return destino_apos_vinculo()
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute("""
             SELECT i.*, n.numero_nf, n.chave_nfe, COALESCE(i.fornecedor_id, n.fornecedor_id) AS forn_id
@@ -1261,10 +1291,10 @@ def cadastrar_produto_item_pendente(item_id):
         item = cur.fetchone()
         if not item:
             flash("Item pendente não encontrado.", "danger")
-            return redirect(url_for("pendentes_vinculo"))
+            return destino_apos_vinculo()
         if item["processado_estoque"]:
             flash("Esse item já foi processado anteriormente.", "warning")
-            return redirect(url_for("pendentes_vinculo"))
+            return destino_apos_vinculo(item)
         cur.execute("SELECT id FROM produtos WHERE codigo=%s", (codigo_interno,))
         existente = cur.fetchone()
         if existente:
@@ -1280,7 +1310,7 @@ def cadastrar_produto_item_pendente(item_id):
         registrar_entrada_estoque_nf(cur, item_id, produto_id, item["quantidade"], item["numero_nf"] or item["chave_nfe"], "Entrada NF-e após cadastro de novo produto interno")
         conn.commit()
     flash("Produto criado/vinculado e entrada no estoque registrada.", "success")
-    return redirect(url_for("pendentes_vinculo"))
+    return destino_apos_vinculo(item)
 
 @app.route("/limpar-base", methods=["GET", "POST"])
 def limpar_base():
