@@ -59,6 +59,20 @@ def txt(v):
     return str(v).strip()
 
 
+def fmt_qtd(v):
+    """Formata quantidades sem zeros decimais desnecessários para uso nos templates Jinja."""
+    try:
+        d = dec(v)
+        if d == d.to_integral_value():
+            return str(int(d))
+        return format(d.normalize(), "f")
+    except Exception:
+        return "0" if v is None else str(v)
+
+
+app.jinja_env.globals["fmt_qtd"] = fmt_qtd
+
+
 def norm_col(c):
     s = str(c).strip().lower()
     # Remove acentos e símbolos de forma segura.
