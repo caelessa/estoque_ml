@@ -2,14 +2,72 @@
 {% block content %}
 <h3>Anúncios Mercado Livre e composição</h3>
 <div class="alert alert-info">A composição define quais produtos reais serão baixados quando uma venda do anúncio acontecer. Vendas Full são ignoradas na baixa, porque o estoque já foi enviado ao Full.</div>
+
+<div class="card p-3 mb-3">
+  <form method="get" class="row g-2 align-items-end">
+    <div class="col-md-7">
+      <label class="form-label">Pesquisar anúncio</label>
+      <input type="text" name="q" class="form-control" value="{{ q or '' }}" placeholder="Digite código MLB, SKU, título, entrega ou status">
+    </div>
+    <div class="col-md-3">
+      <label class="form-label">Filtro</label>
+      <select name="filtro" class="form-select">
+        <option value="todos" {% if filtro == 'todos' %}selected{% endif %}>Todos</option>
+        <option value="sem_composicao" {% if filtro == 'sem_composicao' %}selected{% endif %}>Sem composição</option>
+        <option value="com_composicao" {% if filtro == 'com_composicao' %}selected{% endif %}>Com composição</option>
+      </select>
+    </div>
+    <div class="col-md-2 d-grid">
+      <button class="btn btn-primary" type="submit">Pesquisar</button>
+    </div>
+    {% if q or filtro != 'todos' %}
+    <div class="col-12">
+      <a href="{{ url_for('anuncios') }}" class="btn btn-sm btn-outline-secondary">Limpar pesquisa</a>
+    </div>
+    {% endif %}
+  </form>
+</div>
+
 <div class="card p-3">
-<table class="table table-sm table-hover">
-<thead><tr><th>Anúncio ML</th><th>SKU anúncio</th><th>Título</th><th>Entrega</th><th>Status</th><th>Itens</th><th></th></tr></thead>
-<tbody>
-{% for a in anuncios %}
-<tr><td class="nowrap"><strong>{{ a.codigo_anuncio_ml }}</strong></td><td>{{ a.sku_anuncio }}</td><td>{{ a.titulo }}</td><td>{{ a.forma_entrega }}</td><td>{{ a.status }}</td><td>{{ a.itens_composicao }}</td><td class="text-end"><a class="btn btn-sm btn-outline-primary" href="{{ url_for('anuncio_detalhe', anuncio_id=a.id) }}">Composição</a></td></tr>
-{% endfor %}
-</tbody>
-</table>
+  <div class="d-flex justify-content-between align-items-center mb-2">
+    <strong>Resultado</strong>
+    <span class="text-muted small">Mostrando até 300 anúncios</span>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-sm table-hover align-middle">
+      <thead>
+        <tr>
+          <th>Anúncio ML</th>
+          <th>SKU anúncio</th>
+          <th>Título</th>
+          <th>Entrega</th>
+          <th>Status</th>
+          <th>Itens</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for a in anuncios %}
+        <tr>
+          <td class="nowrap"><strong>{{ a.codigo_anuncio_ml }}</strong></td>
+          <td>{{ a.sku_anuncio }}</td>
+          <td>{{ a.titulo }}</td>
+          <td>{{ a.forma_entrega }}</td>
+          <td>{{ a.status }}</td>
+          <td>
+            {% if a.itens_composicao and a.itens_composicao > 0 %}
+              <span class="badge bg-success">{{ a.itens_composicao }}</span>
+            {% else %}
+              <span class="badge bg-warning text-dark">sem composição</span>
+            {% endif %}
+          </td>
+          <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="{{ url_for('anuncio_detalhe', anuncio_id=a.id) }}">Composição</a></td>
+        </tr>
+      {% else %}
+        <tr><td colspan="7" class="text-center text-muted py-4">Nenhum anúncio encontrado.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </div>
 {% endblock %}
