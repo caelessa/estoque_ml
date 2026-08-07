@@ -405,17 +405,47 @@ def ajuste_estoque(produto_id):
 
 @app.route("/anuncios")
 def anuncios():
-    with get_conn() as conn, conn.cursor() as cur:
-        cur.execute("""
-            SELECT a.*, COUNT(ca.id) AS itens_composicao
-            FROM anuncios_ml a
-            LEFT JOIN composicao_anuncio ca ON ca.anuncio_id=a.id
-            WHERE a.ativo=TRUE
-            GROUP BY a.id
-            ORDER BY a.titulo, a.codigo_anuncio_ml
+    q = request.args.get("q", "").strip()
+    filtro = request.args.get("filtro", "todos").strip()
+
+    where = ["a.ativo=TRUE"]
+    params = []
+
+    if q:
+        like = f"%{q}%"
+        where.append("""
+            (
+                a.codigo_anuncio_ml ILIKE %s OR
+                COALESCE(a.sku_anuncio, '') ILIKE %s OR
+                COALESCE(a.titulo, '') ILIKE %s OR
+                COALESCE(a.forma_entrega, '') ILIKE %s OR
+                COALESCE(a.status, '') ILIKE %s
+            )
         """)
+        params.extend([like, like, like, like, like])
+
+    having = ""
+    if filtro == "sem_composicao":
+        having = "HAVING COUNT(ca.id)=0"
+    elif filtro == "com_composicao":
+        having = "HAVING COUNT(ca.id)>0"
+
+    sql = f"""
+        SELECT a.*, COUNT(ca.id) AS itens_composicao
+        FROM anuncios_ml a
+        LEFT JOIN composicao_anuncio ca ON ca.anuncio_id=a.id
+        WHERE {' AND '.join(where)}
+        GROUP BY a.id
+        {having}
+        ORDER BY a.titulo, a.codigo_anuncio_ml
+        LIMIT 300
+    """
+
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(sql, params)
         rows = cur.fetchall()
-    return render_template("anuncios.html", anuncios=rows)
+
+    return render_template("anuncios.html", anuncios=rows, q=q, filtro=filtro)
 
 
 @app.route("/anuncio/<int:anuncio_id>")
