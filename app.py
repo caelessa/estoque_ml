@@ -59,6 +59,32 @@ def txt(v):
     return str(v).strip()
 
 
+
+def fmt_qtd(v):
+    """Formata quantidades no padrão brasileiro sem mostrar .000 quando for inteiro."""
+    try:
+        d = dec(v)
+    except Exception:
+        return "0"
+    if d == d.to_integral():
+        return str(int(d))
+    s = f"{d:.3f}".rstrip("0").rstrip(".")
+    return s.replace(".", ",")
+
+
+def fmt_moeda(v):
+    try:
+        d = dec(v)
+    except Exception:
+        d = Decimal(0)
+    return f"{d:.2f}".replace(".", ",")
+
+
+@app.context_processor
+def inject_formatters():
+    return {"fmt_qtd": fmt_qtd, "fmt_moeda": fmt_moeda}
+
+
 def norm_col(c):
     s = str(c).strip().lower()
     # Remove acentos e símbolos de forma segura.
