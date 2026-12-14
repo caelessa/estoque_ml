@@ -28,7 +28,9 @@
         <li class="nav-item"><a class="nav-link" href="{{ url_for('vendas') }}">Vendas</a></li>
         <li class="nav-item"><a class="nav-link" href="{{ url_for('movimentacoes') }}">Movimentações</a></li>
         <li class="nav-item"><a class="nav-link" href="{{ url_for('backup') }}">Backup</a></li>
+        {% if config.ENABLE_DATABASE_CLEANUP %}
         <li class="nav-item"><a class="nav-link text-warning" href="{{ url_for('limpar_base') }}">Limpar base</a></li>
+        {% endif %}
       </ul>
       <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button class="btn btn-outline-light">Sair</button>

@@ -1,7 +1,11 @@
 import os
 import re
 import unicodedata
-import xml.etree.ElementTree as ET
+from tempfile import TemporaryFile
+from zipfile import BadZipFile, ZipFile
+
+from defusedxml import ElementTree as ET
+import xlsxwriter
 from io import BytesIO
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -12,7 +16,7 @@ import psycopg
 from psycopg.rows import dict_row, tuple_row
 from psycopg.types.datetime import TimestampLoader
 from security import configure_security
-from flask import Flask, render_template, request, redirect, url_for, flash, send_file
+from flask import Flask, abort, render_template, request, redirect, url_for, flash, send_file
 
 app = Flask(__name__)
 configure_security(app)
@@ -581,9 +585,23 @@ def modelo_produtos():
 
 
 
+def read_workbook(file_storage):
+    data = file_storage.read()
+    try:
+        with ZipFile(BytesIO(data)) as archive:
+            entries = archive.infolist()
+            if len(entries) > 1000 or sum(e.file_size for e in entries) > 32 * 1024 * 1024:
+                abort(413, "Divida a planilha em arquivos menores.")
+    except BadZipFile:
+        if data.startswith(bytes.fromhex("D0CF11E0A1B11AE1")):
+            return data  # XLS binário legado (xlrd)
+        abort(400, "Envie uma planilha XLS ou XLSX válida.")
+    return data
+
+
 def detectar_planilha_produtos(file_storage):
     """Lê tanto o modelo do sistema quanto o relatório de anúncios do Mercado Livre."""
-    data = file_storage.read()
+    data = read_workbook(file_storage)
 
     def read_first():
         bio = BytesIO(data)
@@ -763,7 +781,7 @@ def importar_produtos():
 
 def importar_vendas_excel(file_storage):
     # Salva em memória para permitir tentativa de leitura múltipla
-    data = file_storage.read()
+    data = read_workbook(file_storage)
     bio = BytesIO(data)
     xls = pd.ExcelFile(bio)
     sheet = "Vendas BR" if "Vendas BR" in xls.sheet_names else xls.sheet_names[0]
@@ -925,8 +943,10 @@ def find_first(root, ns, tag):
 
 
 def parse_nfe_xml(file_storage):
-    data = file_storage.read()
-    root = ET.fromstring(data)
+    data = file_storage.read(2 * 1024 * 1024 + 1)
+    if len(data) > 2 * 1024 * 1024:
+        abort(413, "XML acima de 2 MiB.")
+    root = ET.fromstring(data, forbid_dtd=True)
     ns = nfe_namespace(root)
     nfe = find_first(root, ns, "NFe") or root
     inf = find_first(nfe, ns, "infNFe")
@@ -1140,7 +1160,7 @@ def importar_xml_nfe():
             return redirect(url_for("importar_xml_nfe"))
         try:
             fornecedor, nota, itens = parse_nfe_xml(f)
-        except Exception:
+        except (ValueError, ET.ParseError):
             flash("Erro ao ler XML. Verifique o arquivo.", "danger")
             return redirect(url_for("importar_xml_nfe"))
         if not nota.get("chave_nfe"):
@@ -1351,10 +1371,14 @@ def cadastrar_produto_item_pendente(item_id):
 
 @app.route("/limpar-base", methods=["GET", "POST"])
 def limpar_base():
+    if not app.config["ENABLE_DATABASE_CLEANUP"]:
+        abort(403)
     resumo = None
     if request.method == "POST":
         confirmacao = request.form.get("confirmacao", "").strip().upper()
-        escopo = request.form.get("escopo", "operacional")
+        escopo = request.form.get("escopo")
+        if escopo not in {"anuncios", "operacional"}:
+            abort(400)
         if confirmacao != "LIMPAR":
             flash("Para limpar a base, digite LIMPAR exatamente no campo de confirmação.", "danger")
             return redirect(url_for("limpar_base"))
@@ -1405,24 +1429,36 @@ class BackupTimestampLoader(TimestampLoader):
             return bytes(data).decode("utf-8")
 
 
-@app.route("/backup")
-def backup():
-    bio = BytesIO()
-    with get_conn() as conn:
-        tabelas = ["produtos", "anuncios_ml", "composicao_anuncio", "vendas_ml", "movimentacoes_estoque", "fornecedores", "vinculos_produto_fornecedor", "notas_fiscais_entrada", "itens_nota_fiscal_entrada"]
-        # Uma única visão do estoque mesmo durante importações concorrentes.
+def write_backup(output):
+    tables = ("produtos", "anuncios_ml", "composicao_anuncio", "vendas_ml",
+              "movimentacoes_estoque", "fornecedores", "vinculos_produto_fornecedor",
+              "notas_fiscais_entrada", "itens_nota_fiscal_entrada")
+    options = {"strings_to_formulas": False, "strings_to_urls": False,
+               "constant_memory": True, "default_date_format": "yyyy-mm-dd hh:mm:ss"}
+    with get_conn() as conn, xlsxwriter.Workbook(output, options) as workbook:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         conn.adapters.register_loader("timestamp", BackupTimestampLoader)
-        options = {"strings_to_formulas": False, "strings_to_urls": False}
-        with pd.ExcelWriter(bio, engine="xlsxwriter", engine_kwargs={"options": options}) as writer:
-            for t in tabelas:
-                # dict_row entrega chaves ao iterar. Preserve ordem e colunas vazias.
-                with conn.cursor(row_factory=tuple_row) as cur:
-                    cur.execute(f"SELECT * FROM {t}")
-                    df = pd.DataFrame(cur.fetchall(), columns=[c.name for c in cur.description],
-                                      dtype=object)
-                df.to_excel(writer, index=False, sheet_name=t[:31])
-    bio.seek(0)
+        for table in tables:
+            sheet = workbook.add_worksheet(table)
+            with conn.cursor(name="backup_rows", row_factory=tuple_row) as cur:
+                cur.itersize = 256
+                cur.execute(f"SELECT * FROM {table}")
+                sheet.write_row(0, 0, [c.name for c in cur.description])
+                for number, row in enumerate(cur, 1):
+                    if sheet.write_row(number, 0, row) != 0:
+                        abort(422, "Dados excedem os limites do Excel.")
+
+
+@app.route("/backup")
+def backup():
+    # O servidor WSGI fecha o arquivo temporário após enviar a resposta.
+    bio = TemporaryFile()
+    try:
+        write_backup(bio)
+        bio.seek(0)
+    except Exception:
+        bio.close()
+        raise
     nome = f"backup_controle_estoque_ml_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
     return send_file(bio, as_attachment=True, download_name=nome, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 

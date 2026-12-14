@@ -23,11 +23,9 @@ def setUpModule():
     socket = Path(os.environ["TEST_PG_SOCKET"]).resolve(strict=True)
     if not (socket / ".s.PGSQL.5432").is_socket():
         raise RuntimeError("Informe o diretório do socket PostgreSQL local")
-    schema = "test_" + secrets.token_hex(10)
     password = secrets.token_urlsafe()
     username = secrets.token_hex(8)
-    params = urlencode(dict(host=str(socket), port=5432, sslmode="disable",
-                            options=f"-csearch_path={schema}"))
+    params = urlencode(dict(host=str(socket), port=5432, sslmode="disable"))
     url = f"postgresql://{quote(getuser(), safe='')}@/postgres?{params}"
     isolated = patch.dict(os.environ, dict(
         DATABASE_URL=url, SECRET_KEY=secrets.token_hex(32),
@@ -42,8 +40,6 @@ def setUpModule():
     app.testing = True
     with get_conn() as conn:
         assert not conn.info.hostaddr
-        conn.execute(f"CREATE SCHEMA {schema}")
-    module.init_db()
 
 
 def csrf(response):
@@ -52,6 +48,15 @@ def csrf(response):
 
 class Estoque(unittest.TestCase):
     def setUp(self):
+        import app as module
+        schema = "case_" + secrets.token_hex(10)
+        with get_conn() as conn:
+            conn.execute(f"CREATE SCHEMA {schema}")
+        with_url = patch.object(module, "CONNECTION_URL",
+                                module.CONNECTION_URL + "&" + urlencode({"options": f"-csearch_path={schema}"}))
+        with_url.start()
+        self.addCleanup(with_url.stop)
+        module.init_db()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         app.config["LOGIN_ATTEMPTS"] = Path(tmp.name) / "attempts"
@@ -93,7 +98,7 @@ class Estoque(unittest.TestCase):
     def test_session_and_csrf(self):
         self.assertEqual(self.post("/login", username=username, password=password).status_code, 400)
         old = csrf(self.get("/login"))
-        cookie = self.login().headers["Set-Cookie"]
+        cookie = next(c for c in self.login().headers.getlist("Set-Cookie") if c.startswith("__Host-estoque="))
         for attr in ("Secure", "HttpOnly", "SameSite=Lax", "__Host-estoque"):
             self.assertIn(attr, cookie)
         page = self.get("/")
@@ -154,7 +159,8 @@ class Estoque(unittest.TestCase):
                             codigo_anuncio_ml, quantidade_vendida)
                             VALUES ('legacy', '104', '48113-11-21', 'MLB1', 1)""")
         self.assertEqual(self.get("/vendas").status_code, 200)
-        result = openpyxl.load_workbook(BytesIO(self.get("/backup").data))
+        with self.get("/backup") as response:
+            result = openpyxl.load_workbook(BytesIO(response.data))
         self.assertEqual(len(result.sheetnames), 9)
         with get_conn() as conn:
             for name in result.sheetnames:
@@ -176,7 +182,8 @@ class Estoque(unittest.TestCase):
         for rule in app.url_map.iter_rules():
             if not rule.arguments and "GET" in rule.methods and rule.endpoint != "limpar_base":
                 with self.subTest(path=rule.rule):
-                    self.assertEqual(self.get(rule.rule).status_code, 200)
+                    with self.get(rule.rule) as page:
+                        self.assertEqual(page.status_code, 200)
 
     def test_config(self):
         from app import normalize_database_url
@@ -188,3 +195,122 @@ class Estoque(unittest.TestCase):
         for key in ("SECRET_KEY", "AUTH_PASSWORD_HASH", "AUTH_USERNAME"):
             with patch.dict(os.environ, {key: ""}), self.assertRaises(RuntimeError):
                 configure_security(Flask(__name__))
+
+    def test_network_and_device(self):
+        self.login()
+        self.post("/logout", csrf_token=csrf(self.get("/")))
+        known = self.client
+        self.assertEqual(self.get("/").status_code, 303)
+        self.client = app.test_client()
+        token = csrf(self.get("/login"))
+        for i in range(6):
+            result = self.client.post("/login", base_url=BASE,
+                                      headers={"X-Forwarded-For": f"192.0.2.{i}"},
+                                      data={"csrf_token": token})
+            self.assertEqual(result.status_code, 401 if i < 5 else 429)
+        with patch.dict(self.client.environ_base, REMOTE_ADDR="192.0.2.70"):
+            self.login()
+        self.client = known
+        self.login()
+        from security import client_network
+        with app.test_request_context(headers={"X-Forwarded-For": "192.0.2.1, 2001:db8::1"}):
+            self.assertEqual(client_network(True), "2001:db8::/64")
+
+    def test_cleanup_disabled(self):
+        self.login()
+        page = self.get("/")
+        self.assertNotIn(b"/limpar-base", page.data)
+        with patch("app.get_conn", side_effect=AssertionError):
+            self.assertEqual(self.get("/limpar-base").status_code, 403)
+            for scope in ("anuncios", "operacional", ""):
+                self.assertEqual(self.post("/limpar-base", csrf_token=csrf(page),
+                                           confirmacao="LIMPAR", escopo=scope).status_code, 403)
+            with patch.dict(app.config, ENABLE_DATABASE_CLEANUP=True):
+                self.assertEqual(self.post("/limpar-base", csrf_token=csrf(page),
+                                           confirmacao="LIMPAR").status_code, 400)
+
+    def test_schema(self):
+        with get_conn() as conn:
+            conn.execute("SET TRANSACTION READ ONLY")
+            cur = conn.execute(Path(__file__).with_name("conferencia_neon.sql").read_text())
+            self.assertTrue(cur.nextset())
+            self.assertEqual(cur.fetchall(), [])
+            self.assertTrue(cur.nextset())
+            self.assertEqual(len(cur.fetchall()), 9)
+
+    def test_xml(self):
+        self.login()
+        token = csrf(self.get("/"))
+        with get_conn() as conn:
+            pid = conn.execute("""INSERT INTO produtos(codigo, descricao, quantidade)
+                                   VALUES ('P1','Teste',4) RETURNING id""").fetchone()["id"]
+
+        def upload(number):
+            xml = f"""<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe">
+            <NFe><infNFe Id="NFe{number:044d}"><ide><nNF>{number}</nNF></ide>
+            <emit><CNPJ>00000000000000</CNPJ><xNome>Teste</xNome></emit>
+            <det nItem="1"><prod><cProd>EXT</cProd><xProd>Teste</xProd>
+            <qCom>3.000</qCom><vUnCom>10</vUnCom><vProd>30</vProd></prod></det>
+            </infNFe></NFe></nfeProc>"""
+            return self.post("/importar-xml-nfe", csrf_token=token,
+                             arquivo=(BytesIO(xml.encode()), "teste.xml"))
+
+        def verify(notes, movements):
+            with get_conn() as conn:
+                items = conn.execute("SELECT * FROM itens_nota_fiscal_entrada ORDER BY id").fetchall()
+                self.assertEqual(len(items), notes)
+                self.assertEqual(conn.execute("SELECT count(*) AS n FROM notas_fiscais_entrada").fetchone()["n"], notes)
+                self.assertEqual(conn.execute("SELECT quantidade FROM produtos").fetchone()["quantidade"], 4 + 3*movements)
+                rows = conn.execute("SELECT * FROM movimentacoes_estoque ORDER BY id").fetchall()
+                self.assertEqual(len(rows), movements)
+                for i, row in enumerate(rows):
+                    self.assertEqual((row["tipo"], row["saldo_anterior"], row["saldo_novo"]),
+                                     ("entrada_nf", 4 + i*3, 7 + i*3))
+                for item in items:
+                    self.assertEqual(item["pendente_vinculo"], not movements)
+                    self.assertEqual(item["processado_estoque"], bool(movements))
+                    if movements:
+                        self.assertEqual(item["produto_id"], pid)
+                        self.assertEqual(item["vinculo_id"], items[0]["vinculo_id"])
+                        self.assertIsNotNone(item["vinculo_id"])
+                return items[0]["id"]
+
+        self.assertEqual(upload(1).status_code, 200)
+        item = verify(1, 0)
+        self.assertEqual(upload(1).status_code, 302)
+        verify(1, 0)
+        for _ in range(2):
+            response = self.post(f"/pendente-vinculo/{item}/vincular", produto_id=pid, csrf_token=token)
+            self.assertEqual(response.status_code, 302)
+            verify(1, 1)
+        self.assertEqual(upload(2).status_code, 200)
+        verify(2, 2)
+        self.assertEqual(upload(2).status_code, 302)
+        verify(2, 2)
+
+    def test_hash_generator(self):
+        import gerar_hash
+        from werkzeug.security import check_password_hash
+        secret = secrets.token_urlsafe(32)
+        with patch("gerar_hash.sys.stdin.isatty", return_value=True), \
+                patch("gerar_hash.sys.stdout.isatty", return_value=True), \
+                patch("gerar_hash.getpass", side_effect=[secret, secret]), \
+                patch("builtins.print") as output:
+            gerar_hash.main()
+        encoded = output.call_args.args[0]
+        self.assertNotIn(secret, encoded)
+        self.assertTrue(check_password_hash(encoded, secret))
+
+    def test_file_limits(self):
+        self.login()
+        token = csrf(self.get("/"))
+        with patch("app.get_conn", side_effect=AssertionError):
+            for route, size in (("/importar-xml-nfe", 2), ("/importar-vendas", 8)):
+                response = self.post(route, csrf_token=token,
+                                     arquivo=(BytesIO(b"x" * (size * 1024 * 1024 + 1)), "teste"))
+                self.assertEqual(response.status_code, 413)
+                response.request.input_stream.close()
+                response.close()
+            response = self.post("/importar-xml-nfe", csrf_token=token,
+                                 arquivo=(BytesIO(b"<!DOCTYPE NFe><NFe/>"), "teste.xml"))
+            self.assertEqual(response.status_code, 302)
