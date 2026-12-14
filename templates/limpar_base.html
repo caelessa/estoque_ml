@@ -5,7 +5,7 @@
   <strong>Atenção:</strong> esta ação apaga dados do banco. Antes de limpar, baixe um backup em <strong>Backup</strong>.
 </div>
 <div class="card p-3 mb-3">
-  <form method="post">
+  <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label class="form-label">O que deseja limpar?</label>
     <select name="escopo" class="form-select mb-3">
       <option value="operacional">Base operacional completa: produtos, anúncios, composições, vendas, movimentações, XML, fornecedores e vínculos</option>

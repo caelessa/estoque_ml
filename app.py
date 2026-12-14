@@ -1,7 +1,11 @@
 import os
 import re
 import unicodedata
-import xml.etree.ElementTree as ET
+from tempfile import TemporaryFile
+from zipfile import BadZipFile, ZipFile
+
+from defusedxml import ElementTree as ET
+import xlsxwriter
 from io import BytesIO
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -9,12 +13,13 @@ from urllib.parse import urlparse, urlunparse, parse_qsl, urlencode
 
 import pandas as pd
 import psycopg
-from psycopg.rows import dict_row
-from flask import Flask, render_template, request, redirect, url_for, flash, send_file
+from psycopg.rows import dict_row, tuple_row
+from psycopg.types.datetime import TimestampLoader
+from security import configure_security
+from flask import Flask, abort, render_template, request, redirect, url_for, flash, send_file
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY", "controle-estoque-ml-dev")
-DATABASE_URL = os.environ.get("DATABASE_URL")
+configure_security(app)
 
 
 def normalize_database_url(url: str) -> str:
@@ -23,13 +28,22 @@ def normalize_database_url(url: str) -> str:
     if url.startswith("postgres://"):
         url = "postgresql://" + url[len("postgres://"):]
     parsed = urlparse(url)
+    if parsed.scheme != "postgresql" or not parsed.netloc:
+        raise RuntimeError("Use uma URL PostgreSQL com host ou usuário explícito.")
     q = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    local = not parsed.hostname and q.get("host", "").startswith("/")
+    if not local and q.get("sslmode", "require") not in {"require", "verify-ca", "verify-full"}:
+        raise RuntimeError("PostgreSQL remoto requer TLS.")
     q.setdefault("sslmode", "require")
     return urlunparse(parsed._replace(query=urlencode(q)))
 
 
+DATABASE_URL = os.environ["DATABASE_URL"]
+CONNECTION_URL = normalize_database_url(DATABASE_URL)
+
+
 def get_conn():
-    return psycopg.connect(normalize_database_url(DATABASE_URL), row_factory=dict_row)
+    return psycopg.connect(CONNECTION_URL, row_factory=dict_row)
 
 
 def dec(v, default=0):
@@ -290,13 +304,7 @@ def init_db():
             conn.commit()
 
 
-# Inicializa o banco uma vez quando o aplicativo sobe.
-# Antes estava rodando init_db() em toda requisição, inclusive nos HEAD / do Render,
-# causando muita lentidão e travamentos aparentes.
-try:
-    init_db()
-except Exception as e:
-    print(f"Erro ao inicializar banco: {e}", flush=True)
+app.cli.command("init-db")(init_db)
 
 
 @app.route("/")
@@ -577,9 +585,23 @@ def modelo_produtos():
 
 
 
+def read_workbook(file_storage):
+    data = file_storage.read()
+    try:
+        with ZipFile(BytesIO(data)) as archive:
+            entries = archive.infolist()
+            if len(entries) > 1000 or sum(e.file_size for e in entries) > 32 * 1024 * 1024:
+                abort(413, "Divida a planilha em arquivos menores.")
+    except BadZipFile:
+        if data.startswith(bytes.fromhex("D0CF11E0A1B11AE1")):
+            return data  # XLS binário legado (xlrd)
+        abort(400, "Envie uma planilha XLS ou XLSX válida.")
+    return data
+
+
 def detectar_planilha_produtos(file_storage):
     """Lê tanto o modelo do sistema quanto o relatório de anúncios do Mercado Livre."""
-    data = file_storage.read()
+    data = read_workbook(file_storage)
 
     def read_first():
         bio = BytesIO(data)
@@ -759,7 +781,7 @@ def importar_produtos():
 
 def importar_vendas_excel(file_storage):
     # Salva em memória para permitir tentativa de leitura múltipla
-    data = file_storage.read()
+    data = read_workbook(file_storage)
     bio = BytesIO(data)
     xls = pd.ExcelFile(bio)
     sheet = "Vendas BR" if "Vendas BR" in xls.sheet_names else xls.sheet_names[0]
@@ -814,8 +836,10 @@ def importar_vendas():
                 data_venda = None
                 try:
                     dv = get_value(row, col_data)
-                    if pd.notna(dv):
-                        data_venda = pd.to_datetime(dv).to_pydatetime()
+                    if pd.notna(dv) and str(dv).strip():
+                        parsed_date = pd.to_datetime(dv, errors="coerce")
+                        if pd.notna(parsed_date):
+                            data_venda = parsed_date.to_pydatetime()
                 except Exception:
                     data_venda = None
                 cur.execute("""
@@ -871,7 +895,9 @@ def importar_vendas():
 def vendas():
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute("""
-            SELECT * FROM vendas_ml ORDER BY importado_em DESC, id DESC LIMIT 300
+            SELECT importado_em, numero_venda, codigo_anuncio_ml, sku, quantidade_vendida,
+                   forma_entrega, is_full, processada, mensagem
+            FROM vendas_ml ORDER BY importado_em DESC, id DESC LIMIT 300
         """)
         rows = cur.fetchall()
     return render_template("vendas.html", vendas=rows)
@@ -917,8 +943,10 @@ def find_first(root, ns, tag):
 
 
 def parse_nfe_xml(file_storage):
-    data = file_storage.read()
-    root = ET.fromstring(data)
+    data = file_storage.read(2 * 1024 * 1024 + 1)
+    if len(data) > 2 * 1024 * 1024:
+        abort(413, "XML acima de 2 MiB.")
+    root = ET.fromstring(data, forbid_dtd=True)
     ns = nfe_namespace(root)
     nfe = find_first(root, ns, "NFe") or root
     inf = find_first(nfe, ns, "infNFe")
@@ -966,7 +994,9 @@ def parse_nfe_xml(file_storage):
     dh = xml_text(ide, ns_tag(ns, "dhEmi")) or xml_text(ide, ns_tag(ns, "dEmi"))
     if dh:
         try:
-            nota["data_emissao"] = pd.to_datetime(dh).to_pydatetime().replace(tzinfo=None)
+            parsed_date = pd.to_datetime(dh, errors="coerce")
+            if pd.notna(parsed_date):
+                nota["data_emissao"] = parsed_date.to_pydatetime().replace(tzinfo=None)
         except Exception:
             nota["data_emissao"] = None
 
@@ -1130,8 +1160,8 @@ def importar_xml_nfe():
             return redirect(url_for("importar_xml_nfe"))
         try:
             fornecedor, nota, itens = parse_nfe_xml(f)
-        except Exception as e:
-            flash(f"Erro ao ler XML: {e}", "danger")
+        except (ValueError, ET.ParseError):
+            flash("Erro ao ler XML. Verifique o arquivo.", "danger")
             return redirect(url_for("importar_xml_nfe"))
         if not nota.get("chave_nfe"):
             flash("Não consegui identificar a chave da NF-e no XML.", "danger")
@@ -1341,10 +1371,14 @@ def cadastrar_produto_item_pendente(item_id):
 
 @app.route("/limpar-base", methods=["GET", "POST"])
 def limpar_base():
+    if not app.config["ENABLE_DATABASE_CLEANUP"]:
+        abort(403)
     resumo = None
     if request.method == "POST":
         confirmacao = request.form.get("confirmacao", "").strip().upper()
-        escopo = request.form.get("escopo", "operacional")
+        escopo = request.form.get("escopo")
+        if escopo not in {"anuncios", "operacional"}:
+            abort(400)
         if confirmacao != "LIMPAR":
             flash("Para limpar a base, digite LIMPAR exatamente no campo de confirmação.", "danger")
             return redirect(url_for("limpar_base"))
@@ -1385,19 +1419,49 @@ def limpar_base():
     return render_template("limpar_base.html", resumo=resumo)
 
 
+class BackupTimestampLoader(TimestampLoader):
+    """Datas legadas fora do intervalo de datetime continuam legíveis como texto."""
+
+    def load(self, data):
+        try:
+            return super().load(data)
+        except psycopg.DataError:
+            return bytes(data).decode("utf-8")
+
+
+def write_backup(output):
+    tables = ("produtos", "anuncios_ml", "composicao_anuncio", "vendas_ml",
+              "movimentacoes_estoque", "fornecedores", "vinculos_produto_fornecedor",
+              "notas_fiscais_entrada", "itens_nota_fiscal_entrada")
+    options = {"strings_to_formulas": False, "strings_to_urls": False,
+               "constant_memory": True, "default_date_format": "yyyy-mm-dd hh:mm:ss"}
+    with get_conn() as conn, xlsxwriter.Workbook(output, options) as workbook:
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        conn.adapters.register_loader("timestamp", BackupTimestampLoader)
+        for table in tables:
+            sheet = workbook.add_worksheet(table)
+            with conn.cursor(name="backup_rows", row_factory=tuple_row) as cur:
+                cur.itersize = 256
+                cur.execute(f"SELECT * FROM {table}")
+                sheet.write_row(0, 0, [c.name for c in cur.description])
+                for number, row in enumerate(cur, 1):
+                    if sheet.write_row(number, 0, row) != 0:
+                        abort(422, "Dados excedem os limites do Excel.")
+
+
 @app.route("/backup")
 def backup():
-    bio = BytesIO()
-    with get_conn() as conn:
-        tabelas = ["produtos", "anuncios_ml", "composicao_anuncio", "vendas_ml", "movimentacoes_estoque", "fornecedores", "vinculos_produto_fornecedor", "notas_fiscais_entrada", "itens_nota_fiscal_entrada"]
-        with pd.ExcelWriter(bio, engine="xlsxwriter") as writer:
-            for t in tabelas:
-                df = pd.read_sql(f"SELECT * FROM {t}", conn)
-                df.to_excel(writer, index=False, sheet_name=t[:31])
-    bio.seek(0)
+    # O servidor WSGI fecha o arquivo temporário após enviar a resposta.
+    bio = TemporaryFile()
+    try:
+        write_backup(bio)
+        bio.seek(0)
+    except Exception:
+        bio.close()
+        raise
     nome = f"backup_controle_estoque_ml_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
     return send_file(bio, as_attachment=True, download_name=nome, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run()

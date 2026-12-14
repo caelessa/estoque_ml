@@ -5,7 +5,7 @@
     <div class="card p-4">
       <h4 class="mb-3">Entrada de mercadoria por XML de NF-e</h4>
       <p class="text-muted">Importe o XML da nota fiscal de compra. Itens já vinculados dão entrada automaticamente. Se algum item ainda não tiver vínculo, você resolve aqui mesmo antes de encerrar a nota.</p>
-      <form method="post" enctype="multipart/form-data">
+      <form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="mb-3">
           <label class="form-label">Arquivo XML da NF-e</label>
           <input class="form-control" type="file" name="arquivo" accept=".xml" required>
@@ -52,7 +52,7 @@
           </div>
 
           <div class="col-lg-5">
-            <form method="post" action="{{ url_for('vincular_item_pendente', item_id=i.id) }}" class="vinculo-existente-form">
+            <form method="post" action="{{ url_for('vincular_item_pendente', item_id=i.id) }}" class="vinculo-existente-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <input type="hidden" name="origem" value="importacao_xml">
               <input type="hidden" name="nota_id" value="{{ nota_em_revisao.id }}">
               <label class="form-label small fw-semibold">Vincular a produto existente</label>
@@ -68,7 +68,7 @@
           </div>
 
           <div class="col-lg-3">
-            <form method="post" action="{{ url_for('cadastrar_produto_item_pendente', item_id=i.id) }}">
+            <form method="post" action="{{ url_for('cadastrar_produto_item_pendente', item_id=i.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <input type="hidden" name="origem" value="importacao_xml">
               <input type="hidden" name="nota_id" value="{{ nota_em_revisao.id }}">
               <label class="form-label small fw-semibold">Cadastrar novo produto</label>
@@ -89,7 +89,7 @@
   </div>
 </div>
 
-<script>
+<script nonce="{{ g.nonce }}">
 document.addEventListener('DOMContentLoaded', function () {
   document.querySelectorAll('.filtro-produto').forEach(function (input) {
     const form = input.closest('.vinculo-existente-form');

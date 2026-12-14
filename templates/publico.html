@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ 'Entrar' if login else 'Sobre' }} · Estoque ML | Gutos Car</title>
+  <style>
+    body {background:#eff4f8;color:#172f44;font:1rem/1.6 system-ui;margin:0}
+    main {margin:10vh auto;padding:clamp(1.5rem,5vw,3rem);max-width:32rem;background:white;border-top:6px solid #086857}
+    strong,a {color:#086857} h1 {line-height:1.2}
+    input,button {display:block;box-sizing:border-box;width:100%;padding:.8rem;margin:.25rem 0 1.2rem;font:inherit;border:1px solid #789;border-radius:.4rem}
+    button {background:#086857;color:white;cursor:pointer}
+  </style>
+</head>
+<body><main>
+  <strong>Gutos Car · Estoque ML</strong>
+  {% if login %}
+  <h1>Acesso interno</h1>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Usuário<input name="username" autocomplete="username" required></label>
+    <label>Senha<input type="password" name="password" autocomplete="current-password" required></label>
+    <button>Entrar</button>
+  </form>
+  <a href="/sobre">Sobre o sistema</a>
+  {% else %}
+  <h1>Gestão de estoque e vendas no Mercado Livre</h1>
+  <p>O Estoque ML é uma ferramenta interna de uso exclusivo da Gutos Car. A equipe relaciona produtos a anúncios, acompanha a composição de kits e confere movimentações de estoque por modalidade de entrega.</p>
+  <p>Nesta versão, a equipe importa relatórios manualmente. A integração com a API do Mercado Livre está prevista para uma próxima versão.</p>
+  <p>O acesso aos registros é restrito à equipe autorizada. O sistema não oferece serviços a outros vendedores.</p>
+  <a href="/login">Acesso da equipe</a>
+  {% endif %}
+</main></body></html>

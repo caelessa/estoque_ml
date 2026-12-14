@@ -11,7 +11,7 @@
     <thead><tr><th>Produto</th><th>Estoque atual</th><th>Qtd. baixa por venda</th><th></th></tr></thead>
     <tbody>
     {% for c in comps %}
-      <tr><td><strong>{{ c.codigo }}</strong> — {{ c.descricao }}</td><td>{{ fmt_qtd(c.quantidade) }}</td><td>{{ fmt_qtd(c.quantidade_por_venda) }}</td><td class="text-end"><form method="post" action="{{ url_for('excluir_composicao', comp_id=c.id) }}" onsubmit="return confirm('Remover item da composição?')"><button class="btn btn-sm btn-outline-danger">Remover</button></form></td></tr>
+      <tr><td><strong>{{ c.codigo }}</strong> — {{ c.descricao }}</td><td>{{ fmt_qtd(c.quantidade) }}</td><td>{{ fmt_qtd(c.quantidade_por_venda) }}</td><td class="text-end"><form method="post" action="{{ url_for('excluir_composicao', comp_id=c.id) }}" class="remover-componente"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-danger">Remover</button></form></td></tr>
     {% endfor %}
     </tbody>
   </table>
@@ -19,7 +19,7 @@
 <div class="card p-3">
   <h5>Adicionar/alterar item</h5>
   <p class="small-muted mb-2">Digite parte do código ou da descrição do produto e selecione uma das sugestões.</p>
-  <form method="post" action="{{ url_for('add_composicao', anuncio_id=anuncio.id) }}" class="row g-2" id="form-composicao">
+  <form method="post" action="{{ url_for('add_composicao', anuncio_id=anuncio.id) }}" class="row g-2" id="form-composicao"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="col-md-8">
       <input type="text" name="produto_busca" id="produto_busca" class="form-control" list="lista_produtos" placeholder="Digite código ou descrição do produto..." autocomplete="off" required>
       <input type="hidden" name="produto_id" id="produto_id">
@@ -34,8 +34,13 @@
     <div class="col-md-2 d-grid"><button class="btn btn-primary">Salvar</button></div>
   </form>
 </div>
-<script>
+<script nonce="{{ g.nonce }}">
 (function(){
+  document.querySelectorAll('.remover-componente').forEach(form => {
+    form.addEventListener('submit', event => {
+      if (!confirm('Remover item da composição?')) event.preventDefault();
+    });
+  });
   const input = document.getElementById('produto_busca');
   const hidden = document.getElementById('produto_id');
   const form = document.getElementById('form-composicao');

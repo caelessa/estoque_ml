@@ -3,7 +3,7 @@
 <h3>Importar relatório de vendas Mercado Livre</h3>
 <div class="alert alert-warning">Vendas com <strong>Forma de entrega = Mercado Envios Full</strong> não baixam estoque neste sistema, porque a baixa deve ocorrer quando a mercadoria é enviada ao Full.</div>
 <div class="card p-3">
-  <form method="post" enctype="multipart/form-data">
+  <form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="file" name="arquivo" class="form-control mb-3" accept=".xlsx,.xls" required>
     <button class="btn btn-primary">Importar vendas</button>
   </form>
