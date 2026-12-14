@@ -9,12 +9,13 @@ from urllib.parse import urlparse, urlunparse, parse_qsl, urlencode
 
 import pandas as pd
 import psycopg
-from psycopg.rows import dict_row
+from psycopg.rows import dict_row, tuple_row
+from psycopg.types.datetime import TimestampLoader
+from security import configure_security
 from flask import Flask, render_template, request, redirect, url_for, flash, send_file
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY", "controle-estoque-ml-dev")
-DATABASE_URL = os.environ.get("DATABASE_URL")
+configure_security(app)
 
 
 def normalize_database_url(url: str) -> str:
@@ -23,13 +24,22 @@ def normalize_database_url(url: str) -> str:
     if url.startswith("postgres://"):
         url = "postgresql://" + url[len("postgres://"):]
     parsed = urlparse(url)
+    if parsed.scheme != "postgresql" or not parsed.netloc:
+        raise RuntimeError("Use uma URL PostgreSQL com host ou usuário explícito.")
     q = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    local = not parsed.hostname and q.get("host", "").startswith("/")
+    if not local and q.get("sslmode", "require") not in {"require", "verify-ca", "verify-full"}:
+        raise RuntimeError("PostgreSQL remoto requer TLS.")
     q.setdefault("sslmode", "require")
     return urlunparse(parsed._replace(query=urlencode(q)))
 
 
+DATABASE_URL = os.environ["DATABASE_URL"]
+CONNECTION_URL = normalize_database_url(DATABASE_URL)
+
+
 def get_conn():
-    return psycopg.connect(normalize_database_url(DATABASE_URL), row_factory=dict_row)
+    return psycopg.connect(CONNECTION_URL, row_factory=dict_row)
 
 
 def dec(v, default=0):
@@ -290,13 +300,7 @@ def init_db():
             conn.commit()
 
 
-# Inicializa o banco uma vez quando o aplicativo sobe.
-# Antes estava rodando init_db() em toda requisição, inclusive nos HEAD / do Render,
-# causando muita lentidão e travamentos aparentes.
-try:
-    init_db()
-except Exception as e:
-    print(f"Erro ao inicializar banco: {e}", flush=True)
+app.cli.command("init-db")(init_db)
 
 
 @app.route("/")
@@ -814,8 +818,10 @@ def importar_vendas():
                 data_venda = None
                 try:
                     dv = get_value(row, col_data)
-                    if pd.notna(dv):
-                        data_venda = pd.to_datetime(dv).to_pydatetime()
+                    if pd.notna(dv) and str(dv).strip():
+                        parsed_date = pd.to_datetime(dv, errors="coerce")
+                        if pd.notna(parsed_date):
+                            data_venda = parsed_date.to_pydatetime()
                 except Exception:
                     data_venda = None
                 cur.execute("""
@@ -871,7 +877,9 @@ def importar_vendas():
 def vendas():
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute("""
-            SELECT * FROM vendas_ml ORDER BY importado_em DESC, id DESC LIMIT 300
+            SELECT importado_em, numero_venda, codigo_anuncio_ml, sku, quantidade_vendida,
+                   forma_entrega, is_full, processada, mensagem
+            FROM vendas_ml ORDER BY importado_em DESC, id DESC LIMIT 300
         """)
         rows = cur.fetchall()
     return render_template("vendas.html", vendas=rows)
@@ -966,7 +974,9 @@ def parse_nfe_xml(file_storage):
     dh = xml_text(ide, ns_tag(ns, "dhEmi")) or xml_text(ide, ns_tag(ns, "dEmi"))
     if dh:
         try:
-            nota["data_emissao"] = pd.to_datetime(dh).to_pydatetime().replace(tzinfo=None)
+            parsed_date = pd.to_datetime(dh, errors="coerce")
+            if pd.notna(parsed_date):
+                nota["data_emissao"] = parsed_date.to_pydatetime().replace(tzinfo=None)
         except Exception:
             nota["data_emissao"] = None
 
@@ -1130,8 +1140,8 @@ def importar_xml_nfe():
             return redirect(url_for("importar_xml_nfe"))
         try:
             fornecedor, nota, itens = parse_nfe_xml(f)
-        except Exception as e:
-            flash(f"Erro ao ler XML: {e}", "danger")
+        except Exception:
+            flash("Erro ao ler XML. Verifique o arquivo.", "danger")
             return redirect(url_for("importar_xml_nfe"))
         if not nota.get("chave_nfe"):
             flash("Não consegui identificar a chave da NF-e no XML.", "danger")
@@ -1385,14 +1395,32 @@ def limpar_base():
     return render_template("limpar_base.html", resumo=resumo)
 
 
+class BackupTimestampLoader(TimestampLoader):
+    """Datas legadas fora do intervalo de datetime continuam legíveis como texto."""
+
+    def load(self, data):
+        try:
+            return super().load(data)
+        except psycopg.DataError:
+            return bytes(data).decode("utf-8")
+
+
 @app.route("/backup")
 def backup():
     bio = BytesIO()
     with get_conn() as conn:
         tabelas = ["produtos", "anuncios_ml", "composicao_anuncio", "vendas_ml", "movimentacoes_estoque", "fornecedores", "vinculos_produto_fornecedor", "notas_fiscais_entrada", "itens_nota_fiscal_entrada"]
-        with pd.ExcelWriter(bio, engine="xlsxwriter") as writer:
+        # Uma única visão do estoque mesmo durante importações concorrentes.
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        conn.adapters.register_loader("timestamp", BackupTimestampLoader)
+        options = {"strings_to_formulas": False, "strings_to_urls": False}
+        with pd.ExcelWriter(bio, engine="xlsxwriter", engine_kwargs={"options": options}) as writer:
             for t in tabelas:
-                df = pd.read_sql(f"SELECT * FROM {t}", conn)
+                # dict_row entrega chaves ao iterar. Preserve ordem e colunas vazias.
+                with conn.cursor(row_factory=tuple_row) as cur:
+                    cur.execute(f"SELECT * FROM {t}")
+                    df = pd.DataFrame(cur.fetchall(), columns=[c.name for c in cur.description],
+                                      dtype=object)
                 df.to_excel(writer, index=False, sheet_name=t[:31])
     bio.seek(0)
     nome = f"backup_controle_estoque_ml_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
@@ -1400,4 +1428,4 @@ def backup():
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run()

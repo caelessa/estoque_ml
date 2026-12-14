@@ -13,7 +13,7 @@
   <a class="btn btn-outline-success" href="{{ url_for('modelo_produtos') }}">Baixar modelo Excel</a>
 </div>
 <div class="card p-3">
-  <form method="post" enctype="multipart/form-data">
+  <form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="file" name="arquivo" class="form-control mb-3" accept=".xlsx,.xls" required>
     <button class="btn btn-primary">Importar planilha</button>
   </form>
