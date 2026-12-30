@@ -1,0 +1,22 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="d-flex justify-content-between flex-wrap gap-2 mb-3"><div><h3 class="mb-1">Integração Mercado Livre</h3><span class="text-secondary">Conta e conferência de dados</span></div><div><span class="badge bg-info text-dark">Modo de conferência</span></div></div>
+<div class="alert alert-info">Nenhuma consulta desta tela altera produtos, anúncios, vendas ou saldos de estoque. Os dados de acesso são mantidos separadamente.</div>
+<div class="card p-4 mb-3">
+<h5>Conexão com Mercado Livre</h5>
+{% if not configured %}
+<p class="text-secondary mb-0">Aguardando configuração das credenciais e da URL de retorno no Render. A conta ainda não pode ser autorizada.</p>
+{% elif connection %}
+<p>Vendedor vinculado: <strong>{{ connection.seller_id }}</strong><br>Última autorização/renovação: {{ connection.updated_at }}</p>
+<form method="post" action="{{ url_for('ml.connect') }}"><input type="hidden" name="csrf" value="{{ ml_csrf() }}"><button class="btn btn-outline-primary">Renovar autorização manualmente</button></form>
+{% else %}
+<p>Autorize a conta vendedora da empresa para consultar seus dados.</p>
+<form method="post" action="{{ url_for('ml.connect') }}"><input type="hidden" name="csrf" value="{{ ml_csrf() }}"><button class="btn btn-primary">Conectar Mercado Livre</button></form>
+{% endif %}
+</div>
+{% if configured and connection %}
+<div class="row g-3">
+<div class="col-md-6"><div class="card p-4 h-100"><h5>Conferir anúncios</h5><p>Compare os anúncios consultados no Mercado Livre com o cadastro e a composição do sistema.</p><a class="btn btn-dark align-self-start" href="{{ url_for('ml.listings') }}">Consultar anúncios</a></div></div>
+<div class="col-md-6"><div class="card p-4 h-100"><h5>Conferir vendas</h5><p>Consulte pedidos recentes, modalidade logística e possíveis vendas já importadas.</p><a class="btn btn-dark align-self-start" href="{{ url_for('ml.orders') }}">Consultar vendas</a></div></div>
+</div>{% endif %}
+{% endblock %}
