@@ -1,0 +1,11 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap"><h3>Conferência de vendas</h3><a class="btn btn-outline-secondary" href="{{ url_for('ml.panel') }}">Voltar</a></div>
+<div class="alert alert-info">Apenas conferência. Nenhuma baixa de estoque é realizada. A indicação de duplicidade é preliminar; pedidos agrupados e variações exigem validação antes de automatizar.</div>
+<div class="card p-3"><p>{{ total }} pedidos retornados. Página {{ offset // size + 1 }}.</p><div class="table-responsive"><table class="table table-hover table-sm"><thead><tr><th>Pedido / pacote</th><th>Anúncio</th><th>Produto</th><th>Qtd.</th><th>Status</th><th>Logística</th><th>Conferência</th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{{ r.pedido }}{% if r.pacote %}<br><small>Pacote {{ r.pacote }}</small>{% endif %}</td><td>{{ r.codigo }}</td><td>{{ r.titulo }}</td><td>{{ r.qtd }}</td><td>{{ r.status }}</td><td>{% if r.logistica == 'Full' %}<span class="badge bg-info text-dark">Full</span>{% elif r.logistica == 'Não Full' %}<span class="badge bg-secondary">Não Full</span>{% else %}<span class="badge bg-warning text-dark">Indeterminado</span>{% endif %}</td><td>{{ r.diagnostico }}</td></tr>{% else %}<tr><td colspan="7">Nenhuma venda nesta página.</td></tr>{% endfor %}
+</tbody></table></div><div class="d-flex gap-2">
+{% if offset > 0 %}<a class="btn btn-outline-secondary" href="{{ url_for('ml.orders',offset=offset-size) }}">Anterior</a>{% endif %}
+{% if offset+size < total and offset+size < 1000 %}<a class="btn btn-outline-primary" href="{{ url_for('ml.orders',offset=offset+size) }}">Próxima</a>{% endif %}
+</div></div>
+{% endblock %}
