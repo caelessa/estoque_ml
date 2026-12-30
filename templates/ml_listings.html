@@ -1,0 +1,12 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap"><h3>Conferência de anúncios</h3><a class="btn btn-outline-secondary" href="{{ url_for('ml.panel') }}">Voltar</a></div>
+<div class="alert alert-info">Somente leitura. A quantidade dos anúncios não é usada como estoque físico.</div>
+<div class="card p-3"><p>{{ total }} anúncios retornados pela busca do Mercado Livre. Página {{ offset // size + 1 }}.</p>
+<div class="table-responsive"><table class="table table-hover table-sm"><thead><tr><th>Código ML</th><th>Título</th><th>Status ML</th><th>Cadastro interno</th><th>Componentes</th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{{ r.codigo }}</td><td>{{ r.titulo or (r.local.titulo if r.local else 'Não consultado') }}</td><td>{{ r.status }}</td><td>{% if r.local %}<span class="badge bg-success">Cadastrado</span>{% else %}<span class="badge bg-warning text-dark">Não cadastrado</span>{% endif %}</td><td>{{ r.local.componentes if r.local else '—' }}</td></tr>{% else %}<tr><td colspan="5">Nenhum resultado nesta página.</td></tr>{% endfor %}
+</tbody></table></div><div class="d-flex gap-2">
+{% if offset > 0 %}<a class="btn btn-outline-secondary" href="{{ url_for('ml.listings',offset=offset-size) }}">Anterior</a>{% endif %}
+{% if offset+size < total and offset+size < 1000 %}<a class="btn btn-outline-primary" href="{{ url_for('ml.listings',offset=offset+size) }}">Próxima</a>{% endif %}
+</div></div>{% if total > 1000 %}<p class="text-secondary mt-2">A consulta inicial está limitada aos primeiros 1.000 anúncios. Busca completa via scan será implementada se necessária.</p>{% endif %}
+{% endblock %}
