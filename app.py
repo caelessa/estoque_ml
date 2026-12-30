@@ -1399,5 +1399,10 @@ def backup():
     return send_file(bio, as_attachment=True, download_name=nome, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
+from ml_integration import setup as setup_ml_integration
+setup_ml_integration(app, get_conn)
+
+
 if __name__ == "__main__":
     app.run(debug=True)
+
